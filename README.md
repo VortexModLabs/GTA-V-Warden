@@ -20,6 +20,18 @@ The ultimate all-in-one safety shield, crash forensics engine, and smart mod man
   * Audits missing core stability files (`OpenRPF.asi` for Enhanced, `OpenIV.asi` for Legacy, `HeapAdjuster`, `PackfileLimitAdjuster`, `ScriptHookV.dll`) and automatically backs up your `Profiles` save games before modding.
 * **🌍 7 Languages Supported:**
   * **Arabic, English, Hindi, Spanish, French, Russian, and Portuguese**.
+  * ## 🚀 GTA V Warden v1.1.0 — Major Feature & Stability Update
+
+### ✨ What's New in v1.1.0:
+* **Dual Smart Mod Installers (OpenIV & General Scripts):** Dedicated installers for OpenIV/RPF/Add-On packages (with automatic `dlclist.xml` registration inside `mods\update\update.rpf`, 3-tier path detection via 5mod/README/RPF comparison, and mandatory `mods\` isolation) plus full support for `.asi`, `.cs`, `.lua`, and **PyLoader `.py`** scripts across all archive formats (`.zip`, `.rar`, `.7z`, `.oiv`, `.tar`, `.gz`).
+* **Surgical Reverse Mod Uninstaller:** Select any mod archive or folder to cleanly remove only its unique files and `dlclist.xml` entries across all GTA V/OpenIV branches without touching other mods or shared core dependencies.
+* **Built-In App-Aware AI Crash Assistant (`BYOK`):** Updated to `gemini-3.5-flash-lite` (alongside Groq, OpenAI, and OpenRouter) with native app awareness to diagnose crash logs and guide you directly to isolate or auto-repair problematic mod files.
+* **5mod Watchlist & Update Tracker:** Track your favorite mods and creators on `gta5-mods.com` with automatic update notifications, mod titles, authors, and thumbnail previews.
+* **Up to 10 Custom Mod Profiles & Clean Fingerprint Status:** Expanded profile slots from 8 to 10 with confirmation dialogs, plus automatic & manual Clean Fingerprint verification and a live BattlEye reminder indicator.
+* **Separate Quick-Launchers & Auto-Path Detection:** Auto-detects or lets you manually browse for **OpenIV**, **FiveM**, **Discord**, and **Blender**, plus an **Essential Mods & Stability Guide** translated into all **7 languages**.
+
+---
+**Developed by VortexModLabs** | [GitHub Repository](https://github.com/VortexModLabs)
 
 ---
 
@@ -39,6 +51,8 @@ The ultimate all-in-one safety shield, crash forensics engine, and smart mod man
 <img width="1915" height="1033" alt="imeg" src="https://github.com/user-attachments/assets/329898a9-bff0-4865-b3c5-f5109f428bb9" />
 
 ---
+
+"Note: Because GTA V Warden is packaged as a standalone Python executable (PyInstaller) without a paid commercial certificate, Windows Defender may occasionally show a false-positive warning (Wacatac). The full open-source code is available on our GitHub repository for 100% transparency."
 
 ## 📜 License | الرخصة
 
