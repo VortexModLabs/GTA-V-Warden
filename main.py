@@ -15,12 +15,13 @@ import sys
 import threading
 import re
 import webbrowser
+import tkinter as tk
 import customtkinter as ctk
 from PIL import Image, ImageTk
 from tkinter import filedialog, messagebox, simpledialog
 
-from config_manager import ConfigManager
-from translations import get_text
+from config_manager import APP_VERSION, ConfigManager
+from translations import get_essential_guide, get_text
 from isolator import WhitelistIsolator, is_game_running
 from forensics import DeepCrashAnalyzer
 from quarantine_manager import QuarantineManager
@@ -38,7 +39,7 @@ LANGUAGE_CODES = {
 }
 
 AI_MODELS = {
-    "Google Gemini": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+    "Google Gemini": ["gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash"],
     "Groq": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"],
     "OpenAI": ["gpt-4o-mini", "gpt-4o", "o3-mini"],
     "OpenRouter": [
@@ -101,6 +102,7 @@ class GTAVModShieldApp(ctk.CTk):
             "Dashboard": "Dashboard",
             "Crash Analyzer": "Crash Analyzer",
             "Quarantine": "Quarantine",
+            "5mod Watchlist": "5mod Watchlist",
             "Settings": "Settings",
         }
 
@@ -121,8 +123,10 @@ class GTAVModShieldApp(ctk.CTk):
             self.on_crash_or_kill_detected,
         )
         self._build_ui()
+        self.bind_all("<MouseWheel>", self._on_global_mousewheel)
         self._bind_all_apple_buttons()
         self._update_ui_texts()
+        self.after(500, self._auto_capture_clean_fingerprint)
         self._pulse_status_dot()
         if self.rgb_enabled:
             self._start_rgb_border_animation()
@@ -141,12 +145,12 @@ class GTAVModShieldApp(ctk.CTk):
             border_width=1,
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
         )
-        self.header.pack(fill="x", padx=20, pady=(20, 12))
+        self.header.pack(fill="x", padx=20, pady=(8, 8))
 
         title_box = ctk.CTkFrame(
             self.header, bg_color="transparent", fg_color="transparent"
         )
-        title_box.pack(side="left", fill="x", expand=True, padx=18, pady=14)
+        title_box.pack(side="left", fill="x", expand=True, padx=18, pady=8)
         self.title_label = ctk.CTkLabel(
             title_box, text="", font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold")
         )
@@ -246,6 +250,27 @@ class GTAVModShieldApp(ctk.CTk):
         )
         self.rgb_btn.pack(side="left", padx=(10, 0))
 
+        quick_bar = ctk.CTkFrame(
+            self.header, fg_color="transparent", bg_color="transparent"
+        )
+        quick_bar.pack(fill="x", padx=18, pady=(0, 10))
+        self.top_fingerprint_btn = ctk.CTkButton(
+            quick_bar, text="", command=self.on_save_whitelist, height=34,
+            corner_radius=12, fg_color=MAC_BLUE, hover_color=MAC_PRESSED_BLUE,
+        )
+        self.top_fingerprint_btn.pack(side="left", padx=(0, 8))
+        self.top_fingerprint_status = ctk.CTkLabel(
+            quick_bar, text="", font=ctk.CTkFont(size=12, weight="bold")
+        )
+        self.top_fingerprint_status.pack(side="left", padx=(0, 18))
+        self.top_battleye_status = ctk.CTkLabel(
+            quick_bar,
+            text="",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#F5A623",
+        )
+        self.top_battleye_status.pack(side="left")
+
         self.dynamic_nav_frame = ctk.CTkFrame(
             self,
             bg_color="transparent",
@@ -258,7 +283,7 @@ class GTAVModShieldApp(ctk.CTk):
         self.dynamic_nav_segmented = ctk.CTkSegmentedButton(
             self.dynamic_nav_frame,
             bg_color="transparent",
-            values=["Dashboard", "Crash Analyzer", "Quarantine", "Settings"],
+            values=["Dashboard", "Crash Analyzer", "Quarantine", "5mod Watchlist", "Settings"],
             command=self.on_dynamic_nav_changed,
             height=38,
             corner_radius=18,
@@ -277,6 +302,8 @@ class GTAVModShieldApp(ctk.CTk):
             get_text("tab_dashboard", self.lang): "Dashboard",
             get_text("tab_forensics", self.lang): "Crash Analyzer",
             get_text("tab_quarantine", self.lang): "Quarantine",
+            get_text("tab_watchlist", self.lang): "5mod Watchlist",
+            "متابعة تحديثات 5mod": "5mod Watchlist",
             get_text("tab_settings", self.lang): "Settings",
         }
 
@@ -294,20 +321,153 @@ class GTAVModShieldApp(ctk.CTk):
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
             command=self._on_tab_changed,
         )
-        self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 20))
+        self.tabview.pack(fill="both", expand=True, padx=20, pady=(0, 8))
         self.tab_dashboard = self.tabview.add("Dashboard")
         self.tab_forensics = self.tabview.add("Crash Analyzer")
         self.tab_quarantine = self.tabview.add("Quarantine")
+        self.tab_watchlist = self.tabview.add("5mod Watchlist")
         self.tab_settings = self.tabview.add("Settings")
         self.tabview._segmented_button.grid_forget()
 
         self._build_dashboard_tab()
         self._build_forensics_tab()
         self._build_quarantine_tab()
+        self._build_watchlist_tab()
         self._build_settings_tab()
 
+    def _on_global_mousewheel(self, event):
+        try:
+            root = event.widget.winfo_toplevel()
+        except (AttributeError, tk.TclError):
+            return
+        candidates = []
+
+        def visit(widget):
+            try:
+                canvas = getattr(widget, "_parent_canvas", None)
+                if canvas is not None and widget.winfo_toplevel() == root:
+                    candidates.append(canvas)
+            except (AttributeError, tk.TclError):
+                pass
+            try:
+                for child in widget.winfo_children():
+                    visit(child)
+            except (AttributeError, tk.TclError):
+                pass
+
+        visit(root)
+        for canvas in candidates:
+            try:
+                if canvas.winfo_viewable():
+                    canvas.yview_scroll(int(-1 * (event.delta / 120) * 12), "units")
+                    break
+            except (AttributeError, tk.TclError):
+                pass
+
+    def _build_watchlist_tab(self):
+        tab_scroll = ctk.CTkScrollableFrame(self.tab_watchlist, fg_color="transparent")
+        tab_scroll.pack(fill="both", expand=True)
+        tab = tab_scroll
+        card = ctk.CTkFrame(tab, corner_radius=18)
+        card.pack(fill="both", expand=True, padx=16, pady=(6, 8))
+        self.watchlist_title_label = ctk.CTkLabel(card, text=get_text("watchlist_title", self.lang),
+                     font=ctk.CTkFont(size=16, weight="bold"))
+        self.watchlist_title_label.pack(anchor="w", padx=16, pady=(4, 4))
+        self.watch_profile_entry = ctk.CTkEntry(card, placeholder_text=get_text("watchlist_profile_placeholder", self.lang))
+        self.watch_profile_entry.pack(fill="x", padx=16, pady=4)
+        self.watch_profile_entry.insert(0, self.config_mgr.get_5mod_profile())
+        self.watchlist_sync_btn = ctk.CTkButton(card, text=get_text("watchlist_sync", self.lang), command=self.on_sync_5mod_profile)
+        self.watchlist_sync_btn.pack(anchor="w", padx=16, pady=2)
+        self.watchlist_check_btn = ctk.CTkButton(card, text=get_text("watchlist_check", self.lang), command=self.on_check_watchlist)
+        self.watchlist_check_btn.pack(anchor="w", padx=16, pady=2)
+        self.watch_status = ctk.CTkScrollableFrame(card)
+        self.watch_status.pack(fill="both", expand=True, padx=16, pady=(2, 4))
+        ctk.CTkLabel(self.watch_status, text="\n".join(self.config_mgr.get_watchlist()) or get_text("watchlist_empty", self.lang)).pack(anchor="w")
+
+    def on_sync_5mod_profile(self):
+        import urllib.request
+        import urllib.parse
+        import re
+        value = self.watch_profile_entry.get().strip()
+        if not value:
+            return
+        if value.startswith("http"):
+            profile_url = value
+        else:
+            profile_url = f"https://www.gta5-mods.com/users/{urllib.parse.quote(value)}"
+        try:
+            request = urllib.request.Request(profile_url, headers={"User-Agent": "GTA-V-Warden/1.1"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                page = response.read(2 * 1024 * 1024).decode("utf-8", errors="ignore")
+            links = set(re.findall(r'href=["\']([^"\']*(?:/mods/|/users/)[^"\']*)["\']', page, re.I))
+            urls = [urllib.parse.urljoin(profile_url, link) for link in links]
+            self.config_mgr.set_watchlist(urls)
+            self.config_mgr.set_5mod_profile(profile_url)
+            for widget in self.watch_status.winfo_children():
+                widget.destroy()
+            ctk.CTkLabel(self.watch_status, text="\n".join(urls) or get_text("watchlist_empty", self.lang)).pack(anchor="w")
+        except Exception as exc:
+            self._show_error(str(exc))
+
+    def on_check_watchlist(self):
+        import urllib.request
+        import html
+        from PIL import Image
+        from io import BytesIO
+        urls = self.config_mgr.get_watchlist()
+        for widget in self.watch_status.winfo_children():
+            widget.destroy()
+        for url in urls:
+            try:
+                request = urllib.request.Request(url, headers={"User-Agent": "GTA-V-Warden/1.1"})
+                with urllib.request.urlopen(request, timeout=12) as response:
+                    page = response.read(1024 * 512).decode("utf-8", errors="ignore")
+                def meta(name):
+                    match = re.search(r'<meta[^>]+(?:property|name)=["\']' + re.escape(name) + r'["\'][^>]+content=["\']([^"\']+)["\']', page, re.I)
+                    if not match:
+                        match = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']' + re.escape(name) + r'["\']', page, re.I)
+                    return html.unescape(match.group(1).strip()) if match else ""
+                title = meta("og:title") or (re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S).group(1) if re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S) else "Tracked 5mod item")
+                author = meta("author") or meta("og:author") or "5mod author"
+                version_match = re.search(r"(?:version|v)\s*[:\-]?\s*([0-9]+(?:\.[0-9]+){1,3}(?:[-\w.]*)?)", page, re.I)
+                version = version_match.group(1) if version_match else "Version: Unknown"
+                image_url = meta("og:image")
+                if not image_url:
+                    image_match = re.search(r'<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']', page, re.I)
+                    image_url = image_match.group(1) if image_match else ""
+                notification = ctk.CTkFrame(self.watch_status, corner_radius=14)
+                notification.pack(fill="x", padx=8, pady=8)
+                image_widget = ctk.CTkLabel(notification, text="5mod")
+                if image_url:
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(image_url, headers={"User-Agent": "GTA-V-Warden/1.1"}), timeout=12) as image_response:
+                            image = Image.open(BytesIO(image_response.read())).convert("RGBA")
+                        image.thumbnail((96, 54))
+                        image_widget.configure(text="", image=ctk.CTkImage(light_image=image, dark_image=image, size=(96, 54)))
+                    except Exception:
+                        pass
+                image_widget.pack(side="left", padx=10, pady=10)
+                ctk.CTkLabel(notification, text=f"{html.unescape(title)}\nAuthor: {html.unescape(author)}\n{version}", justify="left").pack(side="left", padx=10)
+                ctk.CTkButton(notification, text=get_text("watchlist_open_page", self.lang), command=lambda u=url: webbrowser.open(u)).pack(side="right", padx=10)
+            except Exception as exc:
+                ctk.CTkLabel(self.watch_status, text=f"{url}: check failed ({exc})").pack(anchor="w", padx=8, pady=4)
+        if not urls:
+            ctk.CTkLabel(self.watch_status, text=get_text("watchlist_empty", self.lang)).pack(anchor="w")
+
     def _build_dashboard_tab(self):
-        tab = self.tab_dashboard
+        dashboard_scroll = ctk.CTkScrollableFrame(
+            self.tab_dashboard,
+            fg_color="transparent",
+            scrollbar_fg_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
+            scrollbar_button_color=(MAC_BLUE, MAC_BLUE),
+        )
+        dashboard_scroll.pack(fill="both", expand=True)
+        tab = dashboard_scroll
+        try:
+            canvas = dashboard_scroll._parent_canvas
+            pass
+        except (AttributeError, TypeError):
+            pass
         path_card = ctk.CTkFrame(
             tab,
             bg_color="transparent",
@@ -316,11 +476,11 @@ class GTAVModShieldApp(ctk.CTk):
             border_width=1,
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
         )
-        path_card.pack(fill="x", padx=16, pady=(16, 10))
+        path_card.pack(fill="x", padx=16, pady=(6, 6))
         self.path_title = ctk.CTkLabel(
             path_card, text="", font=ctk.CTkFont(size=14, weight="bold")
         )
-        self.path_title.pack(anchor="w", padx=16, pady=(14, 3))
+        self.path_title.pack(anchor="w", padx=16, pady=(4, 2))
         self.path_label = ctk.CTkLabel(path_card, text="", font=ctk.CTkFont(size=12))
         self.path_label.pack(anchor="w", padx=16)
         self.docs_label = ctk.CTkLabel(path_card, text="", font=ctk.CTkFont(size=11))
@@ -331,7 +491,7 @@ class GTAVModShieldApp(ctk.CTk):
             bg_color="transparent",
             fg_color="transparent",
         )
-        path_actions.pack(fill="x", padx=16, pady=(0, 14))
+        path_actions.pack(fill="x", padx=16, pady=(0, 8))
         self.autodetect_btn = ctk.CTkButton(
             path_actions,
             bg_color="transparent",
@@ -367,11 +527,11 @@ class GTAVModShieldApp(ctk.CTk):
         self.status_title = ctk.CTkLabel(
             status_card, text="", font=ctk.CTkFont(size=14, weight="bold")
         )
-        self.status_title.pack(anchor="w", padx=16, pady=(14, 3))
+        self.status_title.pack(anchor="w", padx=16, pady=(4, 2))
         status_row = ctk.CTkFrame(
             status_card, bg_color="transparent", fg_color="transparent"
         )
-        status_row.pack(anchor="w", padx=16, pady=(0, 14))
+        status_row.pack(anchor="w", padx=16, pady=(0, 6))
         self.status_dot = ctk.CTkLabel(
             status_row,
             text="●",
@@ -383,6 +543,12 @@ class GTAVModShieldApp(ctk.CTk):
             status_row, text="", font=ctk.CTkFont(size=13, weight="bold")
         )
         self.status_label.pack(side="left")
+        ctk.CTkLabel(
+            status_row,
+            text=f"v{APP_VERSION}",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=MAC_BLUE,
+        ).pack(side="left", padx=(10, 0))
 
         profile_card = ctk.CTkFrame(
             tab,
@@ -396,7 +562,7 @@ class GTAVModShieldApp(ctk.CTk):
         self.profile_title_label = ctk.CTkLabel(
             profile_card, text="", font=ctk.CTkFont(size=14, weight="bold")
         )
-        self.profile_title_label.pack(anchor="w", padx=16, pady=(14, 6))
+        self.profile_title_label.pack(anchor="w", padx=16, pady=(6, 6))
         self.profile_var = ctk.StringVar()
         self.profile_menu = ctk.CTkOptionMenu(
             profile_card,
@@ -409,7 +575,7 @@ class GTAVModShieldApp(ctk.CTk):
         profile_actions = ctk.CTkFrame(
             profile_card, bg_color="transparent", fg_color="transparent"
         )
-        profile_actions.pack(fill="x", padx=16, pady=(0, 12))
+        profile_actions.pack(fill="x", padx=16, pady=(0, 6))
         for column in range(3):
             profile_actions.grid_columnconfigure(
                 column, weight=1, uniform="profile_actions"
@@ -429,10 +595,20 @@ class GTAVModShieldApp(ctk.CTk):
             corner_radius=14, fg_color=MAC_PURPLE, hover_color=MAC_PRESSED_PURPLE,
         )
         self.profile_rename_btn.grid(row=0, column=2, sticky="ew", padx=4)
+        self.profile_delete_btn = ctk.CTkButton(
+            profile_actions, text="", command=self.on_delete_profile,
+            corner_radius=14, fg_color=MAC_RED, hover_color=MAC_PRESSED_RED,
+        )
+        self.profile_delete_btn.grid(row=1, column=0, sticky="ew", padx=4, pady=(8, 0))
+        self.profile_delete_all_btn = ctk.CTkButton(
+            profile_actions, text="", command=self.on_delete_all_profiles,
+            corner_radius=14, fg_color=MAC_RED, hover_color=MAC_PRESSED_RED,
+        )
+        self.profile_delete_all_btn.grid(row=1, column=1, sticky="ew", padx=4, pady=(8, 0))
         self.profile_limit_label = ctk.CTkLabel(
             profile_card, text="", font=ctk.CTkFont(size=11)
         )
-        self.profile_limit_label.pack(anchor="w", padx=16, pady=(0, 12))
+        self.profile_limit_label.pack(anchor="w", padx=16, pady=(0, 6))
 
         modes_card = ctk.CTkFrame(
             tab,
@@ -446,11 +622,11 @@ class GTAVModShieldApp(ctk.CTk):
         self.modes_title = ctk.CTkLabel(
             modes_card, text="", font=ctk.CTkFont(size=14, weight="bold")
         )
-        self.modes_title.pack(anchor="w", padx=16, pady=(14, 8))
+        self.modes_title.pack(anchor="w", padx=16, pady=(6, 8))
         grid = ctk.CTkFrame(
             modes_card, bg_color="transparent", fg_color="transparent"
         )
-        grid.pack(fill="x", padx=16, pady=(0, 14))
+        grid.pack(fill="x", padx=16, pady=(0, 6))
         self.mode_buttons = {}
         mode_specs = [
             ("pure", MAC_BLUE, MAC_PRESSED_BLUE, self.on_pure_clean),
@@ -488,8 +664,8 @@ class GTAVModShieldApp(ctk.CTk):
         actions = ctk.CTkFrame(
             tab, bg_color="transparent", fg_color="transparent"
         )
-        actions.pack(fill="x", padx=16, pady=(0, 16))
-        for column in range(3):
+        actions.pack(fill="x", padx=16, pady=(0, 8))
+        for column in range(4):
             actions.grid_columnconfigure(column, weight=1, uniform="dashboard_actions")
         self.save_whitelist_btn = ctk.CTkButton(
             actions,
@@ -502,35 +678,138 @@ class GTAVModShieldApp(ctk.CTk):
             hover_color=MAC_PRESSED_BLUE,
         )
         self.save_whitelist_btn.grid(row=0, column=0, sticky="ew", padx=4)
+        self.uninstall_mod_btn = ctk.CTkButton(
+            actions, text="",
+            command=self.on_uninstall_mod_by_files, height=36, corner_radius=14,
+            fg_color=MAC_RED, hover_color=MAC_PRESSED_RED,
+        )
+        self.uninstall_mod_btn.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4, pady=(6, 0))
+        self.clean_fingerprint_badge = ctk.CTkLabel(
+            actions, text="", font=ctk.CTkFont(size=12, weight="bold")
+        )
+        self.clean_fingerprint_badge.grid(row=1, column=1, columnspan=2, sticky="w", padx=4, pady=(8, 0))
         self.launch_btn = ctk.CTkButton(
             actions,
             bg_color="transparent",
             text="",
             command=self.on_launch_current_mode,
-            height=40,
+            height=36,
             corner_radius=14,
             fg_color=MAC_GREEN,
             hover_color=MAC_PRESSED_GREEN,
         )
-        self.launch_btn.grid(row=0, column=1, sticky="ew", padx=4)
+        self.launch_btn.grid(row=0, column=0, sticky="ew", padx=4)
+        self.launch_fivem_dashboard_btn = ctk.CTkButton(
+            actions, text="", command=self.on_launch_fivem_dashboard,
+            height=36, corner_radius=14, fg_color=MAC_PURPLE, hover_color=MAC_PRESSED_PURPLE,
+        )
+        self.launch_fivem_dashboard_btn.grid(row=0, column=2, sticky="ew", padx=4)
+        self.launch_discord_dashboard_btn = ctk.CTkButton(
+            actions, text="", command=self.on_launch_discord_dashboard,
+            height=36, corner_radius=14, fg_color=MAC_BLUE, hover_color=MAC_PRESSED_BLUE,
+        )
+        self.launch_discord_dashboard_btn.grid(row=0, column=3, sticky="ew", padx=4)
+        self.battleye_status_label = ctk.CTkLabel(
+            actions, text="", font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#F5A623",
+        )
+        self.battleye_status_label.grid_remove()
+        self.essential_mods_btn = ctk.CTkButton(
+            actions,
+            text="",
+            command=self.open_essential_mods_guide,
+            height=36,
+            corner_radius=14,
+            fg_color=MAC_BLUE,
+            hover_color=MAC_PRESSED_BLUE,
+        )
+        self.essential_mods_btn.grid(row=1, column=2, columnspan=2, sticky="ew", padx=4, pady=(6, 0))
         self.force_kill_btn = ctk.CTkButton(
             actions,
             bg_color="transparent",
             text="",
             command=self.on_force_kill,
-            height=40,
+            height=36,
             corner_radius=14,
             fg_color=MAC_RED,
             hover_color=MAC_PRESSED_RED,
         )
-        self.force_kill_btn.grid(row=0, column=2, sticky="ew", padx=4)
+        self.force_kill_btn.grid(row=0, column=1, sticky="ew", padx=4)
+
+        # Clean fingerprint and Rockstar/BattlEye controls are pinned in the
+        # top bar; remove their dashboard duplicates.
+        self.save_whitelist_btn.grid_remove()
+        self.clean_fingerprint_badge.grid_remove()
+    def open_essential_mods_guide(self):
+        popup = ctk.CTkToplevel(self)
+        popup.title("Essential Mods & Stability Guide")
+        popup.geometry("760x620")
+        popup.transient(self)
+        popup.grab_set()
+        scroll = ctk.CTkScrollableFrame(popup, fg_color="transparent")
+        scroll.pack(fill="both", expand=True, padx=16, pady=(6, 8))
+        try:
+            pass
+        except (AttributeError, TypeError):
+            pass
+        guide = get_essential_guide(self.lang)
+        title = ctk.CTkLabel(scroll, text=guide["title"], font=ctk.CTkFont(size=18, weight="bold"))
+        title.pack(anchor="w", pady=(0, 12))
+        for heading, body in guide["sections"]:
+            ctk.CTkLabel(scroll, text=heading, font=ctk.CTkFont(size=14, weight="bold"),
+                         wraplength=680, justify="left").pack(anchor="w", pady=(8, 2))
+            ctk.CTkLabel(scroll, text=body, wraplength=680, justify="left").pack(anchor="w", pady=(0, 6))
+
+    def on_launch_fivem_dashboard(self):
+        self._launch_fivem()
+
+    def on_launch_discord_dashboard(self):
+        path = self.config_mgr.detect_tool_path("Discord")
+        if not path:
+            path = filedialog.askopenfilename(
+                title="تحديد المسار يدوياً / Browse",
+                filetypes=[("Discord.exe", "Discord.exe"), ("Executable", "*.exe")],
+            )
+            if path:
+                self.config_mgr.set_tool_path("Discord", path)
+        if path and os.path.isfile(path):
+            try:
+                subprocess.Popen([path], cwd=os.path.dirname(path))
+            except OSError as exc:
+                self._show_error(str(exc))
+
+    def _update_battleye_status(self, online=None):
+        if online is None:
+            detected = self.isolator.battleye_enabled_from_game()
+            if detected is None:
+                mode = self._active_config().get("operational_mode", "")
+                online = mode in {"clean", "pure", "online"}
+            else:
+                online = detected
+        if hasattr(self, "battleye_status_label"):
+            self.battleye_status_label.configure(
+                text=("⚠️ لا تنسى إطفاء BattlEye عندما تريد اللعب بالمودات" if self.lang == "ar"
+                      else "⚠️ Don't forget to disable BattlEye when playing with mods"),
+                text_color="#F5A623",
+            )
+        if hasattr(self, "top_battleye_status"):
+            self.top_battleye_status.configure(
+                text=("⚠️ لا تنسى إطفاء BattlEye عندما تريد اللعب بالمودات" if self.lang == "ar"
+                      else "⚠️ Don't forget to disable BattlEye when playing with mods"),
+                text_color="#F5A623",
+            )
 
     def _build_forensics_tab(self):
-        tab = self.tab_forensics
+        scroll = ctk.CTkScrollableFrame(
+            self.tab_forensics, fg_color="transparent",
+            scrollbar_fg_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
+        )
+        scroll.pack(fill="both", expand=True)
+        tab = scroll
         top = ctk.CTkFrame(
             tab, bg_color="transparent", fg_color="transparent"
         )
-        top.pack(fill="x", padx=16, pady=16)
+        top.pack(fill="x", padx=16, pady=(6, 8))
         action_row = ctk.CTkFrame(
             top, bg_color="transparent", fg_color="transparent"
         )
@@ -601,12 +880,36 @@ class GTAVModShieldApp(ctk.CTk):
             hover_color=MAC_PRESSED_RED,
         )
         self.isolate_btn.grid(row=1, column=2, sticky="ew", padx=4, pady=4)
-        self.install_mod_btn = ctk.CTkButton(
-            action_row, bg_color="transparent", text="", command=self.on_install_mod,
+        self.openiv_installer_btn = ctk.CTkButton(
+            action_row, bg_color="transparent", text="", command=lambda: self.on_install_mod("openiv"),
             height=40, corner_radius=14, fg_color=MAC_BLUE,
             hover_color=MAC_PRESSED_BLUE,
         )
-        self.install_mod_btn.grid(row=1, column=3, sticky="ew", padx=4, pady=4)
+        self.openiv_installer_btn.grid(row=1, column=3, sticky="ew", padx=4, pady=4)
+        self.general_installer_btn = ctk.CTkButton(
+            action_row, bg_color="transparent", text="", command=lambda: self.on_install_mod("general"),
+            height=40, corner_radius=14, fg_color=MAC_GREEN,
+            hover_color=MAC_PRESSED_GREEN,
+        )
+        self.general_installer_btn.grid(row=2, column=3, sticky="ew", padx=4, pady=4)
+        self.isolate_file_btn = ctk.CTkButton(
+            action_row, bg_color="transparent", text="",
+            command=self.on_isolate_suspect_file, height=40, corner_radius=14,
+            fg_color=MAC_RED, hover_color=MAC_PRESSED_RED,
+        )
+        self.isolate_file_btn.grid(row=2, column=0, sticky="ew", padx=4, pady=4)
+        self.isolate_mod_btn = ctk.CTkButton(
+            action_row, bg_color="transparent", text="",
+            command=self.on_isolate_all_branches, height=40, corner_radius=14,
+            fg_color=MAC_RED, hover_color=MAC_PRESSED_RED,
+        )
+        self.isolate_mod_btn.grid(row=2, column=1, sticky="ew", padx=4, pady=4)
+        self.repair_file_btn = ctk.CTkButton(
+            action_row, bg_color="transparent", text="",
+            command=self.on_auto_repair, height=40, corner_radius=14,
+            fg_color=MAC_GREEN, hover_color=MAC_PRESSED_GREEN,
+        )
+        self.repair_file_btn.grid(row=2, column=2, sticky="ew", padx=4, pady=4)
 
         tools_row = ctk.CTkFrame(
             top, bg_color="transparent", fg_color="transparent"
@@ -646,16 +949,16 @@ class GTAVModShieldApp(ctk.CTk):
             corner_radius=18,
             border_width=1,
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
-            font=ctk.CTkFont(family="Consolas", size=12),
+            font=ctk.CTkFont(family="Segoe UI", size=15),
         )
-        self.forensics_textbox.pack(fill="both", expand=True, padx=16, pady=(0, 16))
+        self.forensics_textbox.pack(fill="both", expand=True, padx=16, pady=(0, 8))
 
     def _build_quarantine_tab(self):
         tab = self.tab_quarantine
         self.quarantine_header = ctk.CTkLabel(
             tab, text="", font=ctk.CTkFont(size=14, weight="bold")
         )
-        self.quarantine_header.pack(anchor="w", padx=16, pady=(16, 8))
+        self.quarantine_header.pack(anchor="w", padx=16, pady=(6, 6))
         self.quarantine_scroll = ctk.CTkScrollableFrame(
             tab,
             bg_color="transparent",
@@ -664,10 +967,15 @@ class GTAVModShieldApp(ctk.CTk):
             border_width=1,
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
         )
-        self.quarantine_scroll.pack(fill="both", expand=True, padx=16, pady=(0, 16))
+        self.quarantine_scroll.pack(fill="both", expand=True, padx=16, pady=(0, 8))
 
     def _build_settings_tab(self):
-        tab = self.tab_settings
+        scroll = ctk.CTkScrollableFrame(
+            self.tab_settings, fg_color="transparent",
+            scrollbar_fg_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
+        )
+        scroll.pack(fill="both", expand=True)
+        tab = scroll
         card = ctk.CTkFrame(
             tab,
             bg_color="transparent",
@@ -676,15 +984,15 @@ class GTAVModShieldApp(ctk.CTk):
             border_width=1,
             border_color=(MAC_LIGHT_BORDER, MAC_DARK_BORDER),
         )
-        card.pack(fill="x", padx=16, pady=16)
+        card.pack(fill="x", padx=16, pady=(4, 6))
         self.settings_header = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=15, weight="bold")
         )
-        self.settings_header.pack(anchor="w", padx=16, pady=(16, 8))
+        self.settings_header.pack(anchor="w", padx=16, pady=(4, 4))
         self.hotkey_info = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=12))
         self.hotkey_info.pack(anchor="w", padx=16, pady=(0, 8))
         self.threshold_info = ctk.CTkLabel(card, text="", font=ctk.CTkFont(size=12))
-        self.threshold_info.pack(anchor="w", padx=16, pady=(0, 16))
+        self.threshold_info.pack(anchor="w", padx=16, pady=(0, 6))
         self.isolation_path_label = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=11), wraplength=850
         )
@@ -692,11 +1000,11 @@ class GTAVModShieldApp(ctk.CTk):
         self.quarantine_path_label = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=11), wraplength=850
         )
-        self.quarantine_path_label.pack(anchor="w", padx=16, pady=(0, 12))
+        self.quarantine_path_label.pack(anchor="w", padx=16, pady=(0, 4))
         self.save_backup_path_label = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=11), wraplength=850
         )
-        self.save_backup_path_label.pack(anchor="w", padx=16, pady=(0, 12))
+        self.save_backup_path_label.pack(anchor="w", padx=16, pady=(0, 4))
         self.blur_label = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=12)
         )
@@ -715,7 +1023,22 @@ class GTAVModShieldApp(ctk.CTk):
             button_hover_color=MAC_PRESSED_BLUE,
         )
         self.blur_slider.set(self.blur)
-        self.blur_slider.pack(fill="x", padx=16, pady=(0, 16))
+        self.blur_slider.pack(fill="x", padx=16, pady=(0, 6))
+
+        tools_browse = ctk.CTkFrame(card, fg_color="transparent")
+        tools_browse.pack(fill="x", padx=16, pady=(0, 6))
+        ctk.CTkLabel(tools_browse, text=get_text("browse_paths", self.lang), font=ctk.CTkFont(size=13, weight="bold")).grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 6)
+        )
+        for column in range(4):
+            tools_browse.grid_columnconfigure(column, weight=1)
+        for index, (label, tool) in enumerate((
+            ("OpenIV", "OpenIV"), ("Blender", "Blender"), ("FiveM", "FiveM"), ("Discord", "Discord")
+        )):
+            ctk.CTkButton(
+                tools_browse, text=f"{label} Browse", height=34,
+                command=lambda t=tool: self.on_browse_tool(t),
+            ).grid(row=1, column=index, sticky="ew", padx=3)
 
         ai_header = ctk.CTkLabel(
             card, text="", font=ctk.CTkFont(size=14, weight="bold")
@@ -745,6 +1068,7 @@ class GTAVModShieldApp(ctk.CTk):
         ai_key_row.pack(fill="x", padx=16, pady=(0, 6))
         ai_key_row.grid_columnconfigure(0, weight=1)
         self.ai_key_entry = ctk.CTkEntry(ai_key_row, show="•", corner_radius=14)
+        self.ai_key_entry.configure(font=ctk.CTkFont(family="Segoe UI", size=14))
         self.ai_key_entry.insert(0, self.config_mgr.get_ai_api_key())
         self.ai_key_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         self.get_api_key_btn = ctk.CTkButton(
@@ -772,7 +1096,7 @@ class GTAVModShieldApp(ctk.CTk):
         buttons = ctk.CTkFrame(
             tab, bg_color="transparent", fg_color="transparent"
         )
-        buttons.pack(fill="x", padx=16, pady=(0, 16))
+        buttons.pack(fill="x", padx=16, pady=(0, 8))
         for column in range(3):
             buttons.grid_columnconfigure(column, weight=1, uniform="settings_actions")
         self.open_storage_btn = ctk.CTkButton(
@@ -845,6 +1169,21 @@ class GTAVModShieldApp(ctk.CTk):
             hover_color=MAC_PRESSED_GREEN,
         )
         self.backup_save_now_btn.grid(row=2, column=0, sticky="ew", padx=4, pady=4)
+
+    def on_browse_tool(self, tool_name):
+        executable = {
+            "OpenIV": "OpenIV.exe",
+            "Blender": "blender.exe",
+            "FiveM": "FiveM.exe",
+            "Discord": "Discord.exe",
+        }.get(tool_name, "*.exe")
+        path = filedialog.askopenfilename(
+            title="تحديد المسار يدوياً / Browse",
+            filetypes=[(executable, executable), ("Executable", "*.exe")],
+        )
+        if path:
+            self.config_mgr.set_tool_path(tool_name, path)
+            messagebox.showinfo(get_text("app_title", self.lang), f"{tool_name}: {path}")
 
     def _language_name(self, code):
         for name, value in LANGUAGE_CODES.items():
@@ -1012,7 +1351,7 @@ class GTAVModShieldApp(ctk.CTk):
         )
         if not name:
             return
-        if len(self.config_mgr.get_profiles()) >= 8:
+        if len(self.config_mgr.get_profiles()) >= 10:
             self._show_error(get_text("profile_limit_notice", self.lang))
             return
         if self.isolator.create_profile(name.strip(), self.edition):
@@ -1045,6 +1384,22 @@ class GTAVModShieldApp(ctk.CTk):
         if new_name and self.isolator.rename_profile(old_name, new_name.strip(), self.edition):
             self._refresh_profiles_ui()
 
+    def on_delete_profile(self):
+        name = self.config_mgr.get_active_profile()
+        if not name:
+            self._show_error(get_text("profile_none_active", self.lang))
+            return
+        if messagebox.askyesno("GTA V Warden", f"Delete profile '{name}'?"):
+            if self.isolator.delete_profile(name):
+                self._refresh_profiles_ui()
+
+    def on_delete_all_profiles(self):
+        if not self.config_mgr.get_profiles():
+            return
+        if messagebox.askyesno("GTA V Warden", "Delete all profiles?"):
+            if self.isolator.delete_all_profiles():
+                self._refresh_profiles_ui()
+
     def on_profile_changed(self, value):
         clean_label = get_text("profile_clean", self.lang)
         profile_name = "" if value == clean_label else value
@@ -1061,7 +1416,7 @@ class GTAVModShieldApp(ctk.CTk):
         self.profile_var.set(active or clean_label)
         self.profile_limit_label.configure(
             text=f"{get_text('profile_limit_notice', self.lang)} "
-            f"({len(profiles)} / 8)"
+            f"({len(profiles)} / 10)"
         )
 
     def on_ai_diagnosis(self):
@@ -1114,12 +1469,194 @@ class GTAVModShieldApp(ctk.CTk):
             get_text("branches_isolated", self.lang, count=moved),
         )
 
-    def on_install_mod(self):
+    def on_isolate_suspect_file(self):
+        path = self._suspect_path()
+        if not path:
+            self._show_error(get_text("no_suspect", self.lang))
+            return
+        result = self.quarantine_mgr.quarantine_file(path, self.edition, "Crash forensics suspect")
+        messagebox.showinfo(
+            get_text("app_title", self.lang),
+            "File isolated." if result else "Could not isolate the file.",
+        )
+
+    def _openiv_mod_destination(self, source_root: str, source_file: str) -> str:
+        game_path = self._active_config().get("game_path", "")
+        mods_root = os.path.join(game_path, "mods")
+        name = os.path.basename(source_file)
+        lower_name = name.lower()
+        # Tier 2: README/assembly instructions and nested mod layout.
+        for current, _, files in os.walk(source_root):
+            for instruction_name in files:
+                ilower = instruction_name.lower()
+                if ilower not in ("readme.txt", "readme.md", "assembly.xml"):
+                    continue
+                instruction_path = os.path.join(current, instruction_name)
+                try:
+                    with open(instruction_path, "r", encoding="utf-8", errors="ignore") as source:
+                        instruction = source.read()
+                    match = re.search(r"(mods[/\\\\][^\r\n\"<>]+)", instruction, re.I)
+                    if match:
+                        relative = match.group(1).replace("/", os.sep).replace("\\", os.sep)
+                        if relative.lower().startswith("mods" + os.sep):
+                            relative = relative[len("mods" + os.sep):]
+                        return os.path.join(mods_root, relative, name)
+                except OSError:
+                    pass
+        # Tier 1: best-effort official 5mod search; unavailable/offline falls through.
+        try:
+            import urllib.parse
+            import urllib.request
+            query = urllib.parse.quote(os.path.basename(source_root))
+            request = urllib.request.Request(
+                f"https://www.gta5-mods.com/search?search={query}",
+                headers={"User-Agent": "GTA-V-Warden/1.1"},
+            )
+            with urllib.request.urlopen(request, timeout=8) as response:
+                page = response.read(512 * 1024).decode("utf-8", errors="ignore")
+            match = re.search(r"(mods[/\\\\][A-Za-z0-9_. /\\\\-]+)", page, re.I)
+            if match:
+                relative = match.group(1).replace("/", os.sep).replace("\\", os.sep)
+                relative = re.sub(r"^mods" + re.escape(os.sep), "", relative, flags=re.I)
+                return os.path.join(mods_root, relative, name)
+        except Exception:
+            pass
+        valid = (".ytd", ".yft", ".ymt", ".ydd", ".ydr", ".meta", ".xml")
+        if lower_name.endswith(valid):
+            for current, dirs, files in os.walk(game_path):
+                dirs[:] = [d for d in dirs if d.lower() != "mods"]
+                if name in files:
+                    rel = os.path.relpath(os.path.join(current, name), game_path)
+                    if rel.lower().endswith(valid):
+                        return os.path.join(mods_root, rel)
+        rel = os.path.relpath(source_file, source_root).replace("/", os.sep)
+        # README/assembly/nested folders are preserved so mods/update/x64/dlcpacks
+        # and RPF mirrors remain usable.
+        if rel.lower().startswith(("update\\", "x64e.rpf\\", "dlcpacks\\")):
+            return os.path.join(mods_root, rel)
+        return os.path.join(mods_root, rel)
+
+    def _openiv_install_modal(self, source_root: str):
+        valid_ext = (".ytd", ".yft", ".ymt", ".ydd", ".ydr", ".meta", ".xml",
+                     ".rpf", ".oiv", ".ini", ".asi", ".dll")
+        files = []
+        for current, _, names in os.walk(source_root):
+            for name in names:
+                if name.lower().endswith(valid_ext):
+                    source = os.path.join(current, name)
+                    destination = self._openiv_mod_destination(source_root, source)
+                    files.append((source, destination))
+        if not files:
+            self._show_error(get_text("install_failed", self.lang))
+            return
+        popup = ctk.CTkToplevel(self)
+        popup.title(get_text("openiv_installer", self.lang))
+        popup.geometry("760x520")
+        popup.transient(self)
+        frame = ctk.CTkScrollableFrame(popup)
+        frame.pack(fill="both", expand=True, padx=16, pady=16)
+        variables = {}
+        for source, destination in files:
+            var = ctk.BooleanVar(value=True)
+            variables[source] = (var, destination)
+            ctk.CTkCheckBox(
+                frame,
+                text=f"{os.path.relpath(source, source_root)} -> mods\\{os.path.relpath(destination, os.path.join(self._active_config().get('game_path', ''), 'mods'))}",
+                variable=var,
+            ).pack(anchor="w", pady=3)
+
+        def set_all(value):
+            for var, _ in variables.values():
+                var.set(value)
+
+        controls = ctk.CTkFrame(popup, fg_color="transparent")
+        controls.pack(fill="x", padx=16, pady=(0, 12))
+        ctk.CTkButton(controls, text=get_text("select_all", self.lang), command=lambda: set_all(True), width=120).pack(side="left", padx=4)
+        ctk.CTkButton(controls, text=get_text("deselect_all", self.lang), command=lambda: set_all(False), width=120).pack(side="left", padx=4)
+
+        def install_selected():
+            for source, (var, destination) in variables.items():
+                if not var.get():
+                    continue
+                os.makedirs(os.path.dirname(destination), exist_ok=True)
+                shutil.copy2(source, destination)
+            popup.destroy()
+            messagebox.showinfo(get_text("app_title", self.lang), get_text("install_success", self.lang))
+
+        ctk.CTkButton(popup, text=get_text("install_selected", self.lang), command=install_selected).pack(pady=(0, 12))
+
+    def on_install_mod(self, installer_type="general"):
         path = filedialog.askopenfilename(
             title=get_text("install_mod_title", self.lang),
-            filetypes=[("Mod archives", "*.zip *.oiv *.asi"), ("All files", "*.*")],
+            filetypes=[("Mod archives", "*.zip *.rar *.7z *.tar *.gz *.tgz *.oiv"),
+                       ("Mod files", "*.asi *.dll *.ytd *.yft *.ymt *.ydd *.ydr *.ini *.lua *.cs *.py"),
+                       ("All files", "*.*")],
         )
+        if not path and installer_type == "openiv":
+            path = filedialog.askdirectory(title=get_text("openiv_installer", self.lang))
+        if installer_type == "openiv" and path:
+            if os.path.isdir(path):
+                self._openiv_install_modal(path)
+                return
+            try:
+                from installer import extract_mod_archive
+                extracted = extract_mod_archive(path)
+                self._openiv_install_modal(extracted)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self._show_error(str(exc))
+            return
         if path:
+            if path.lower().endswith((".rar", ".7z", ".tar", ".tar.gz", ".tgz", ".gz")):
+                try:
+                    from installer import extract_mod_archive
+                    extracted = extract_mod_archive(path)
+                    for current, _, files in os.walk(extracted):
+                        for name in files:
+                            if name.lower().endswith((".txt", ".md", ".pdf", ".url", ".jpg", ".png")):
+                                continue
+                            source = os.path.join(current, name)
+                            relative = os.path.relpath(source, extracted)
+                            destination = os.path.join(self._active_config().get("game_path", ""), relative)
+                            os.makedirs(os.path.dirname(destination), exist_ok=True)
+                            shutil.copy2(source, destination)
+                    messagebox.showinfo(get_text("app_title", self.lang), get_text("install_success", self.lang))
+                except (OSError, subprocess.SubprocessError) as exc:
+                    self._show_error(str(exc))
+                return
+            if path.lower().endswith((".zip", ".oiv")):
+                contents = self.isolator.mod_archive_contents(path)
+                if not contents["files"]:
+                    self._show_error(get_text("install_failed", self.lang))
+                    return
+                popup = ctk.CTkToplevel(self)
+                popup.title("Mod files checklist")
+                popup.geometry("620x420")
+                popup.transient(self)
+                frame = ctk.CTkScrollableFrame(popup)
+                frame.pack(fill="both", expand=True, padx=16, pady=16)
+                if contents["readme"]:
+                    ctk.CTkLabel(frame, text="README", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+                    readme_box = ctk.CTkTextbox(frame, height=90)
+                    readme_box.pack(fill="x")
+                    readme_box.insert("1.0", contents["readme"][:4000])
+                    readme_box.configure(state="disabled")
+                variables = {}
+                for name in contents["files"]:
+                    var = ctk.BooleanVar(value=True)
+                    variables[name] = var
+                    ctk.CTkCheckBox(frame, text=name, variable=var).pack(anchor="w", pady=2)
+
+                def install_selected():
+                    selected = [name for name, var in variables.items() if var.get()]
+                    success = self.isolator.install_selected_mod_files(path, self.edition, selected)
+                    popup.destroy()
+                    messagebox.showinfo(
+                        get_text("app_title", self.lang),
+                        get_text("install_success" if success else "install_failed", self.lang),
+                    )
+
+                ctk.CTkButton(popup, text="Install selected", command=install_selected).pack(pady=(0, 16))
+                return
             success = self.isolator.install_mod_archive(path, self.edition)
             messagebox.showinfo(
                 get_text("app_title", self.lang),
@@ -1146,32 +1683,32 @@ class GTAVModShieldApp(ctk.CTk):
         )
 
     def on_open_openiv(self):
-        candidates = [
-            os.path.join(os.environ.get("PROGRAMFILES", ""), "OpenIV", "OpenIV.exe"),
-            os.path.join(os.environ.get("PROGRAMFILES(X86)", ""), "OpenIV", "OpenIV.exe"),
-        ]
-        for path in candidates:
-            if path and os.path.isfile(path):
-                subprocess.Popen([path], cwd=os.path.dirname(path))
-                return
-        messagebox.showinfo(
-            get_text("app_title", self.lang),
-            get_text("openiv_missing", self.lang),
-        )
+        path = self.config_mgr.detect_tool_path("OpenIV")
+        if not path:
+            path = filedialog.askopenfilename(
+                title="Browse / حدد المسار يدوياً",
+                filetypes=[("OpenIV.exe", "OpenIV.exe"), ("Executable", "*.exe")],
+            )
+            if path:
+                self.config_mgr.set_tool_path("OpenIV", path)
+        if path:
+            subprocess.Popen([path], cwd=os.path.dirname(path))
+            return
+        messagebox.showinfo(get_text("app_title", self.lang), get_text("openiv_missing", self.lang))
 
     def on_open_blender(self):
-        candidates = [
-            os.path.join(os.environ.get("PROGRAMFILES", ""), "Blender Foundation", "Blender", "blender.exe"),
-            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Blender Foundation", "Blender", "blender.exe"),
-        ]
-        for path in candidates:
-            if path and os.path.isfile(path):
-                subprocess.Popen([path], cwd=os.path.dirname(path))
-                return
-        messagebox.showinfo(
-            get_text("app_title", self.lang),
-            get_text("blender_missing", self.lang),
-        )
+        path = self.config_mgr.detect_tool_path("Blender")
+        if not path:
+            path = filedialog.askopenfilename(
+                title="Browse / حدد المسار يدوياً",
+                filetypes=[("blender.exe", "blender.exe"), ("Executable", "*.exe")],
+            )
+            if path:
+                self.config_mgr.set_tool_path("Blender", path)
+        if path:
+            subprocess.Popen([path], cwd=os.path.dirname(path))
+            return
+        messagebox.showinfo(get_text("app_title", self.lang), get_text("blender_missing", self.lang))
 
     def on_official_source(self):
         webbrowser.open("https://www.gta5-mods.com/")
@@ -1373,7 +1910,25 @@ class GTAVModShieldApp(ctk.CTk):
 
     def _update_ui_texts(self):
         lang = self.lang
-        self.title(get_text("app_title", lang))
+        if hasattr(self, "watchlist_title_label"):
+            self.watchlist_title_label.configure(text=get_text("watchlist_title", lang))
+            self.watch_profile_entry.configure(placeholder_text=get_text("watchlist_profile_placeholder", lang))
+            self.watchlist_sync_btn.configure(text=get_text("watchlist_sync", lang))
+            self.watchlist_check_btn.configure(text=get_text("watchlist_check", lang))
+        if hasattr(self, "isolate_file_btn"):
+            self.isolate_file_btn.configure(text=get_text("isolate_this_file", lang))
+            self.isolate_mod_btn.configure(text=get_text("isolate_entire_mod", lang))
+            self.repair_file_btn.configure(text=get_text("repair_file", lang))
+        self._update_clean_fingerprint_badge()
+        self._update_battleye_status()
+        if hasattr(self, "top_fingerprint_btn"):
+            self.top_fingerprint_btn.configure(text=get_text("save_fingerprint", lang))
+        if hasattr(self, "launch_fivem_dashboard_btn"):
+            self.launch_fivem_dashboard_btn.configure(text=get_text("launch_fivem", lang))
+            self.launch_discord_dashboard_btn.configure(text=get_text("launch_discord", lang))
+            self.essential_mods_btn.configure(text="📚 " + get_text("essential_guide", lang))
+            self.uninstall_mod_btn.configure(text="🗑️ " + get_text("uninstall_mod", lang))
+        self.title(f"{get_text('app_title', lang)} v{APP_VERSION}")
         self.title_label.configure(text=get_text("app_title", lang))
         self.subtitle_label.configure(text=get_text("app_subtitle", lang))
         self.subtitle_label.configure(
@@ -1408,6 +1963,8 @@ class GTAVModShieldApp(ctk.CTk):
         self.profile_create_btn.configure(text=get_text("profile_create_btn", lang))
         self.profile_save_btn.configure(text=get_text("profile_save_btn", lang))
         self.profile_rename_btn.configure(text=get_text("profile_rename_btn", lang))
+        self.profile_delete_btn.configure(text=get_text("profile_delete_btn", lang))
+        self.profile_delete_all_btn.configure(text=get_text("profile_delete_all_btn", lang))
         self.edition_segmented.configure(
             values=[
                 get_text("edition_legacy", lang),
@@ -1423,6 +1980,7 @@ class GTAVModShieldApp(ctk.CTk):
             get_text("tab_dashboard", lang),
             get_text("tab_forensics", lang),
             get_text("tab_quarantine", lang),
+            get_text("tab_watchlist", lang),
             get_text("tab_settings", lang),
         ]
         self.dynamic_nav_segmented.configure(values=dynamic_values)
@@ -1430,6 +1988,7 @@ class GTAVModShieldApp(ctk.CTk):
             get_text("tab_dashboard", lang): "Dashboard",
             get_text("tab_forensics", lang): "Crash Analyzer",
             get_text("tab_quarantine", lang): "Quarantine",
+            get_text("tab_watchlist", lang): "5mod Watchlist",
             get_text("tab_settings", lang): "Settings",
         }
         current_name = self.tabview.get()
@@ -1445,6 +2004,7 @@ class GTAVModShieldApp(ctk.CTk):
             "Dashboard": "tab_dashboard",
             "Crash Analyzer": "tab_forensics",
             "Quarantine": "tab_quarantine",
+            "5mod Watchlist": "tab_watchlist",
             "Settings": "tab_settings",
         }.get(current_internal)
         if current_translation_key:
@@ -1484,7 +2044,9 @@ class GTAVModShieldApp(ctk.CTk):
         self.repair_btn.configure(text=get_text("repair_btn", lang))
         self.reinstall_btn.configure(text=get_text("reinstall_btn", lang))
         self.isolate_btn.configure(text=get_text("isolate_btn", lang))
-        self.install_mod_btn.configure(text=get_text("install_mod_btn", lang))
+        if hasattr(self, "openiv_installer_btn"):
+            self.openiv_installer_btn.configure(text=get_text("openiv_installer", lang))
+            self.general_installer_btn.configure(text=get_text("general_installer", lang))
         self.risk_scan_btn.configure(text=get_text("risk_scan_btn", lang))
         self.openiv_btn.configure(text=get_text("openiv_btn", lang))
         self.blender_btn.configure(text=get_text("blender_btn", lang))
@@ -1619,6 +2181,8 @@ class GTAVModShieldApp(ctk.CTk):
             moved = self._prepare_clean_state()
             self._active_config()["operational_mode"] = "pure"
             self.config_mgr.save_edition_config(self.edition)
+            self.isolator.prepare_launch_mode(online=True)
+            self._update_battleye_status(True)
             messagebox.showinfo(
                 get_text("app_title", self.lang),
                 get_text("mode_pure_success", self.lang, count=moved),
@@ -1632,6 +2196,8 @@ class GTAVModShieldApp(ctk.CTk):
             moved = self._prepare_clean_state()
             self._active_config()["operational_mode"] = "online"
             self.config_mgr.save_edition_config(self.edition)
+            self.isolator.prepare_launch_mode(online=True)
+            self._update_battleye_status(True)
             messagebox.showinfo(
                 get_text("app_title", self.lang),
                 get_text("mode_online_success", self.lang, count=moved),
@@ -1645,6 +2211,8 @@ class GTAVModShieldApp(ctk.CTk):
             moved = self._prepare_clean_state()
             self._active_config()["operational_mode"] = "fivem"
             self.config_mgr.save_edition_config(self.edition)
+            self.isolator.prepare_launch_mode(online=False)
+            self._update_battleye_status(False)
             messagebox.showinfo(
                 get_text("app_title", self.lang),
                 get_text("mode_fivem_success", self.lang, count=moved),
@@ -1660,6 +2228,8 @@ class GTAVModShieldApp(ctk.CTk):
             restored = self.isolator.switch_to_mods_mode(self.edition)
             self._active_config()["operational_mode"] = "mods"
             self.config_mgr.save_edition_config(self.edition)
+            self.isolator.prepare_launch_mode(online=False)
+            self._update_battleye_status(False)
             self.watcher.start()
             messagebox.showinfo(
                 get_text("app_title", self.lang),
@@ -1695,32 +2265,38 @@ class GTAVModShieldApp(ctk.CTk):
             self._show_error(get_text("game_not_found_err", self.lang, exe=os.path.basename(exe)))
             return
         try:
+            battl_eye_arg = self.isolator.prepare_launch_mode(online)
             args = [exe, "-online"] if online else [exe]
+            if battl_eye_arg:
+                args.append(battl_eye_arg)
             subprocess.Popen(args, cwd=path)
         except OSError as exc:
             self._show_error(str(exc))
 
     def _launch_fivem(self):
-        local_app_data = os.environ.get("LOCALAPPDATA", "")
-        path = os.path.join(local_app_data, "FiveM", "FiveM.exe")
-        if not os.path.isfile(path):
+        path = self.config_mgr.detect_tool_path("FiveM")
+        if not path:
             path = filedialog.askopenfilename(
                 title=get_text("select_fivem", self.lang),
                 filetypes=[("FiveM", "FiveM.exe"), ("Executable", "*.exe")],
             )
+            if path:
+                self.config_mgr.set_tool_path("FiveM", path)
         if not path:
             self._show_error(get_text("fivem_not_found", self.lang))
             return
         try:
             subprocess.Popen([path], cwd=os.path.dirname(path))
-            discord = os.path.join(
-                local_app_data, "Discord", "Update.exe"
-            )
-            if os.path.isfile(discord):
-                subprocess.Popen(
-                    [discord, "--processStart", "Discord.exe"],
-                    cwd=os.path.dirname(discord),
+            discord = self.config_mgr.detect_tool_path("Discord")
+            if not discord:
+                discord = filedialog.askopenfilename(
+                    title="Browse Discord / حدد مسار Discord يدوياً",
+                    filetypes=[("Discord.exe", "Discord.exe"), ("Executable", "*.exe")],
                 )
+                if discord:
+                    self.config_mgr.set_tool_path("Discord", discord)
+            if discord and os.path.isfile(discord):
+                subprocess.Popen([discord], cwd=os.path.dirname(discord))
         except OSError as exc:
             self._show_error(str(exc))
 
@@ -1731,8 +2307,140 @@ class GTAVModShieldApp(ctk.CTk):
                 get_text("app_title", self.lang),
                 get_text("whitelist_saved_success", self.lang, count=count),
             )
+            self._update_clean_fingerprint_badge()
         except (RuntimeError, OSError, ValueError) as exc:
             self._show_error(str(exc))
+
+    def _auto_capture_clean_fingerprint(self):
+        cfg = self._active_config()
+        if not cfg.get("game_path"):
+            self._update_clean_fingerprint_badge()
+            return
+        if cfg.get("whitelist") and not self.isolator.clean_fingerprint_exists():
+            try:
+                self.isolator.save_clean_fingerprint(self.edition)
+            except (RuntimeError, OSError, ValueError):
+                pass
+            self._update_clean_fingerprint_badge()
+            return
+        if self.isolator.clean_fingerprint_exists():
+            self._update_clean_fingerprint_badge()
+            return
+        game_path = cfg.get("game_path", "")
+        if not self.config_mgr.validate_game_path(game_path, self.edition):
+            self._update_clean_fingerprint_badge()
+            return
+        suspicious_roots = ("scripts", "plugins")
+        suspicious = any(
+            os.path.isdir(os.path.join(game_path, name))
+            and os.listdir(os.path.join(game_path, name))
+            for name in suspicious_roots
+        )
+        suspicious = suspicious or any(
+            name.lower().endswith((".asi", ".dll", ".oiv"))
+            for name in os.listdir(game_path)
+        )
+        if suspicious:
+            self._update_clean_fingerprint_badge()
+            return
+        try:
+            self.isolator.save_clean_fingerprint(self.edition)
+        except (RuntimeError, OSError, ValueError):
+            pass
+        self._update_clean_fingerprint_badge()
+
+    def on_uninstall_mod_by_files(self):
+        target = filedialog.askopenfilename(
+            title="Uninstall Specific Mod by Files",
+            filetypes=[("Mod package", "*.zip *.rar *.7z *.oiv"), ("All files", "*.*")],
+        )
+        if not target:
+            target = filedialog.askdirectory(title="Select extracted mod folder")
+        if not target:
+            return
+        cleanup_target = None
+        if os.path.isfile(target) and target.lower().endswith((".rar", ".7z", ".oiv")):
+            import tempfile
+            cleanup_target = tempfile.mkdtemp(prefix="warden_uninstall_")
+            try:
+                if target.lower().endswith(".oiv"):
+                    import zipfile
+                    with zipfile.ZipFile(target) as archive:
+                        archive.extractall(cleanup_target)
+                elif target.lower().endswith(".7z"):
+                    import importlib
+                    try:
+                        py7zr = importlib.import_module("py7zr")
+                    except ImportError as exc:
+                        raise RuntimeError("7z support requires the optional 'py7zr' package") from exc
+                    with py7zr.SevenZipFile(target, "r") as archive:
+                        archive.extractall(cleanup_target)
+                else:
+                    import importlib
+                    try:
+                        rarfile = importlib.import_module("rarfile")
+                    except ImportError as exc:
+                        raise RuntimeError("RAR support requires the optional 'rarfile' package") from exc
+                    with rarfile.RarFile(target) as archive:
+                        archive.extractall(cleanup_target)
+                target = cleanup_target
+            except Exception as exc:
+                shutil.rmtree(cleanup_target, ignore_errors=True)
+                cleanup_target = None
+                self._show_error(f"Could not extract target package: {exc}")
+                return
+        protected = {
+            "scripthookv.dll", "dinput8.dll", "openiv.asi", "openrpf.asi",
+            "heapadjuster.asi", "packfilelimitadjuster.asi", "gameconfig.xml",
+            "dlclist.xml", "update.rpf",
+        }
+        candidates = []
+        if os.path.isdir(target):
+            for current, _, files in os.walk(target):
+                for name in files:
+                    full = os.path.join(current, name)
+                    candidates.append((os.path.relpath(full, target), full))
+        elif target.lower().endswith(".zip"):
+            import zipfile
+            with zipfile.ZipFile(target) as archive:
+                for name in archive.namelist():
+                    if not name.endswith("/"):
+                        candidates.append((name.replace("\\", "/"), name))
+        game_path = self._active_config().get("game_path", "")
+        matches = []
+        for rel, source in candidates:
+            base = os.path.basename(rel).lower()
+            if base in protected or base.startswith("scripthookvdotnet"):
+                continue
+            target_path = os.path.join(game_path, rel)
+            if os.path.isfile(target_path):
+                matches.append((rel, target_path))
+        preview = "\n".join(rel for rel, _ in matches[:200]) or "No unique matching installed files found."
+        if not messagebox.askyesno("Surgical Uninstaller Preview", preview + "\n\nDelete these files?"):
+            return
+        deleted = 0
+        for _, path in matches:
+            try:
+                os.remove(path)
+                deleted += 1
+            except OSError:
+                pass
+        if cleanup_target:
+            shutil.rmtree(cleanup_target, ignore_errors=True)
+        messagebox.showinfo(get_text("app_title", self.lang), f"Deleted {deleted} matching mod file(s).")
+
+    def _update_clean_fingerprint_badge(self):
+        saved = self.isolator.clean_fingerprint_exists() or bool(self._active_config().get("whitelist"))
+        if hasattr(self, "clean_fingerprint_badge"):
+            self.clean_fingerprint_badge.configure(
+                text=get_text("fingerprint_saved" if saved else "fingerprint_missing", self.lang),
+                text_color=MAC_GREEN if saved else "#F5A623",
+            )
+        if hasattr(self, "top_fingerprint_status"):
+            self.top_fingerprint_status.configure(
+                text=get_text("fingerprint_saved" if saved else "fingerprint_missing", self.lang),
+                text_color=MAC_GREEN if saved else "#F5A623",
+            )
 
     def on_force_kill(self):
         killed = self.watcher.force_kill_target_process()

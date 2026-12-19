@@ -6,6 +6,7 @@ import shutil
 import datetime
 from typing import Dict, List, Any, Optional
 
+APP_VERSION = "1.1.0"
 SETTINGS_FILE = "settings.json"
 CONFIG_LEGACY_FILE = "config_legacy.json"
 CONFIG_ENHANCED_FILE = "config_enhanced.json"
@@ -28,10 +29,18 @@ DEFAULT_SETTINGS = {
     "blur": 1.0,
     "rgb": True,
     "ai_provider": "Google Gemini",
-    "ai_model": "gemini-2.5-flash",
+    "ai_model": "gemini-3.5-flash-lite",
     "ai_api_key": "",
+    "gta5mods_watchlist": [],
+    "gta5mods_profile": "",
     "profiles": [],
     "active_profile": "",
+    "tools_paths": {
+        "OpenIV": "",
+        "FiveM": "",
+        "Blender": "",
+        "Discord": ""
+    }
 }
 
 DEFAULT_EDITION_CONFIG = {
@@ -161,7 +170,7 @@ class ConfigManager:
         self.save_settings()
 
     def get_ai_model(self) -> str:
-        return self.settings.get("ai_model", "gemini-2.5-flash")
+        return self.settings.get("ai_model", "gemini-3.5-flash-lite")
 
     def set_ai_model(self, model: str):
         self.settings["ai_model"] = model.strip()
@@ -187,7 +196,7 @@ class ConfigManager:
 
     def add_profile(self, name: str) -> bool:
         profiles = self.get_profiles()
-        if len(profiles) >= 8 or name in profiles:
+        if len(profiles) >= 10 or name in profiles:
             return False
         profiles.append(name)
         self.settings["profiles"] = profiles
@@ -367,3 +376,137 @@ class ConfigManager:
 
     def save_quarantine_log(self):
         self._save_json(self.quarantine_log_path, self.quarantine_log)
+
+    def get_tool_path(self, tool_name: str) -> str:
+        tools = self.settings.get("tools_paths", {})
+        if isinstance(tools, dict):
+            path = tools.get(tool_name, "")
+            if path and os.path.isfile(path):
+                return path
+        return ""
+
+    def set_tool_path(self, tool_name: str, path: str):
+        if "tools_paths" not in self.settings or not isinstance(self.settings["tools_paths"], dict):
+            self.settings["tools_paths"] = {}
+        self.settings["tools_paths"][tool_name] = path
+        self.save_settings()
+
+    def get_watchlist(self) -> List[str]:
+        value = self.settings.get("gta5mods_watchlist", [])
+        return value if isinstance(value, list) else []
+
+    def set_watchlist(self, urls: List[str]):
+        self.settings["gta5mods_watchlist"] = urls
+        self.save_settings()
+
+    def get_5mod_profile(self) -> str:
+        return str(self.settings.get("gta5mods_profile", ""))
+
+    def set_5mod_profile(self, profile: str):
+        self.settings["gta5mods_profile"] = profile.strip()
+        self.save_settings()
+
+    def _registry_executable_paths(self, executable_name: str) -> List[str]:
+        if os.name != "nt":
+            return []
+        try:
+            import winreg
+        except ImportError:
+            return []
+        paths = []
+        roots = (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE)
+        keys = (
+            r"Software\Microsoft\Windows\CurrentVersion\App Paths",
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        )
+        for root in roots:
+            for key_name in keys:
+                try:
+                    with winreg.OpenKey(root, key_name) as key:
+                        count = winreg.QueryInfoKey(key)[0]
+                        for i in range(count):
+                            subname = winreg.EnumKey(key, i)
+                            if not subname.lower().startswith(executable_name[:-4].lower()):
+                                continue
+                            try:
+                                with winreg.OpenKey(key, subname) as subkey:
+                                    value = winreg.QueryValueEx(subkey, None)[0]
+                            except OSError:
+                                continue
+                            if isinstance(value, str) and value.lower().endswith(executable_name.lower()):
+                                paths.append(value)
+                except OSError:
+                    pass
+        return paths
+
+    def detect_tool_path(self, tool_name: str) -> str:
+        executable_map = {
+            "OpenIV": "OpenIV.exe",
+            "FiveM": "FiveM.exe",
+            "Blender": "blender.exe",
+            "Discord": "Discord.exe",
+        }
+        executable = executable_map.get(tool_name)
+        if not executable:
+            return ""
+        saved = self.get_tool_path(tool_name)
+        if saved:
+            return saved
+
+        candidates = list(self._registry_executable_paths(executable))
+        local_app_data = os.environ.get("LOCALAPPDATA", "")
+        program_files = os.environ.get("ProgramFiles", "")
+        program_files_x86 = os.environ.get("ProgramFiles(x86)", "")
+        candidates.extend([
+            os.path.join(local_app_data, tool_name, executable),
+            os.path.join(local_app_data, "Programs", tool_name, executable),
+            os.path.join(program_files, tool_name, executable),
+            os.path.join(program_files_x86, tool_name, executable),
+        ])
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate):
+                self.set_tool_path(tool_name, candidate)
+                return candidate
+
+        shortcut_roots = [
+            os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu"),
+            os.path.join(os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")),
+        ]
+        try:
+            import win32com.client
+            shell = win32com.client.Dispatch("WScript.Shell")
+            for root in shortcut_roots:
+                if not root or not os.path.isdir(root):
+                    continue
+                for current, _, files in os.walk(root):
+                    for name in files:
+                        if not name.lower().endswith(".lnk"):
+                            continue
+                        try:
+                            target = shell.CreateShortCut(os.path.join(current, name)).Targetpath
+                        except Exception:
+                            continue
+                        if os.path.basename(target).lower() == executable.lower() and os.path.isfile(target):
+                            self.set_tool_path(tool_name, target)
+                            return target
+        except (ImportError, OSError):
+            pass
+
+        # Restricted root-drive scan; known application folders are fast, then exact-name
+        # descendants are searched under C:..F: to cover custom installations.
+        for drive_letter in "CDEFG":
+            drive = drive_letter + ":\\"
+            if not os.path.isdir(drive):
+                continue
+            for current, dirs, files in os.walk(drive):
+                dirs[:] = [d for d in dirs if d.lower() not in {
+                    "windows", "programdata", "$recycle.bin", "node_modules", ".git",
+                }]
+                if executable.lower() in (name.lower() for name in files):
+                    candidate = os.path.join(current, executable)
+                    if os.path.isfile(candidate):
+                        self.set_tool_path(tool_name, candidate)
+                        return candidate
+                if current.count(os.sep) - drive.count(os.sep) > 5:
+                    dirs[:] = []
+        return ""

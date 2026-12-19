@@ -195,24 +195,48 @@ class DeepCrashAnalyzer:
                           sanitized_snippet: str, language: str) -> str:
         if not api_key:
             return "AI diagnosis requires your own API key."
+        system_prompt = (
+            "You are the exclusive built-in AI assistant inside GTA V Warden, "
+            "officially created by VortexModLabs. You are not a generic external chatbot. "
+            "Help the user through GTA V Warden's own tools: Story/Online/FiveM Mode Switcher, "
+            "10 Mod Profiles/loadouts, Quarantine, Isolate Single File, Isolate Entire Mod, "
+            "Auto-Repair File, Smart Mod Installer, Clean Fingerprint, and GTA V Legacy/Enhanced support. "
+            "For detected crash or mod problems, guide the user directly to the matching GTA V Warden button "
+            "and explain what to do. Reply in the selected app language."
+        )
         headers = {"Content-Type": "application/json"}
         payload = {}
         url = ""
         if provider == "Google Gemini":
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            payload = {"contents": [{"parts": [{"text": f"Reply in {language}. {sanitized_snippet}"}]}]}
+            model_name = model or "gemini-3.5-flash-lite"
+            if not model_name.startswith("models/"):
+                model_name = f"models/{model_name}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name.removeprefix('models/')}:generateContent?key={api_key}"
+            payload = {
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"parts": [{"text": f"Reply in {language}. {sanitized_snippet}"}]}],
+            }
         elif provider == "Groq":
             url = "https://api.groq.com/openai/v1/chat/completions"
             headers["Authorization"] = f"Bearer {api_key}"
-            payload = {"model": model, "messages": [{"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"}]}
+            payload = {"model": model, "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"},
+            ]}
         elif provider == "OpenRouter":
             url = "https://openrouter.ai/api/v1/chat/completions"
             headers["Authorization"] = f"Bearer {api_key}"
-            payload = {"model": model, "messages": [{"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"}]}
+            payload = {"model": model, "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"},
+            ]}
         else:
             url = "https://api.openai.com/v1/chat/completions"
             headers["Authorization"] = f"Bearer {api_key}"
-            payload = {"model": model, "messages": [{"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"}]}
+            payload = {"model": model, "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Reply in {language}. {sanitized_snippet}"},
+            ]}
         try:
             request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
                                              headers=headers, method="POST")
@@ -221,6 +245,12 @@ class DeepCrashAnalyzer:
             if provider == "Google Gemini":
                 return data["candidates"][0]["content"]["parts"][0]["text"]
             return data["choices"][0]["message"]["content"]
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")
+            except OSError:
+                detail = ""
+            return f"AI request failed: HTTP {exc.code} {exc.reason}" + (f" - {detail}" if detail else "")
         except (urllib.error.URLError, OSError, KeyError, IndexError, json.JSONDecodeError) as exc:
             return f"AI request failed: {exc}"
 

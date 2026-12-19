@@ -5,6 +5,60 @@ import sys
 import ctypes
 import tkinter as tk
 from tkinter import filedialog, messagebox
+import tempfile
+import zipfile
+import tarfile
+import subprocess
+import importlib
+
+
+def extract_mod_archive(archive_path: str, destination: str = "") -> str:
+    """Extract supported mod archives; returns extraction directory or raises."""
+    if not archive_path or not os.path.isfile(archive_path):
+        raise OSError("Archive not found.")
+    destination = destination or tempfile.mkdtemp(prefix="gta_v_warden_mod_")
+    os.makedirs(destination, exist_ok=True)
+    lower = archive_path.lower()
+    try:
+        if lower.endswith(".zip") or lower.endswith(".oiv"):
+            with zipfile.ZipFile(archive_path) as archive:
+                archive.extractall(destination)
+            return destination
+        if lower.endswith((".tar", ".tar.gz", ".tgz", ".gz")):
+            mode = "r:gz" if lower.endswith((".gz", ".tgz")) else "r:"
+            with tarfile.open(archive_path, mode) as archive:
+                archive.extractall(destination)
+            return destination
+        if lower.endswith((".7z", ".rar")):
+            try:
+                py7zr = importlib.import_module("py7zr")
+                if lower.endswith(".7z"):
+                    with py7zr.SevenZipFile(archive_path, "r") as archive:
+                        archive.extractall(destination)
+                    return destination
+            except (ImportError, OSError):
+                pass
+            try:
+                rarfile = importlib.import_module("rarfile")
+                with rarfile.RarFile(archive_path) as archive:
+                    archive.extractall(destination)
+                return destination
+            except Exception:
+                pass
+            candidates = [r"C:\Program Files\7-Zip\7z.exe",
+                          r"C:\Program Files (x86)\7-Zip\7z.exe",
+                          r"C:\Program Files\WinRAR\Rar.exe"]
+            extractor = next((path for path in candidates if os.path.isfile(path)), "")
+            if extractor:
+                command = [extractor, "x", "-y", f"-o{destination}", archive_path]
+                if os.path.basename(extractor).lower() == "rar.exe":
+                    command = [extractor, "x", "-y", archive_path, destination + os.sep]
+                subprocess.run(command, check=True, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+                return destination
+    except (OSError, zipfile.BadZipFile, tarfile.TarError) as exc:
+        raise OSError(f"Unable to extract archive: {exc}") from exc
+    raise OSError("No supported archive extractor is available.")
 
 
 def resource_path(relative_path):
