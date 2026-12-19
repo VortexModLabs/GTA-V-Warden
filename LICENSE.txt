@@ -1,0 +1,8 @@
+GTA V Warden License
+
+Copyright (c) 2026 VortexModLabs. All Rights Reserved.
+
+This software is provided free of charge for personal use only.
+You may install and use GTA V Warden for personal, non-commercial purposes.
+Redistribution, sale, sublicensing, reverse engineering, or commercial use
+is prohibited without written permission from the copyright holder.
