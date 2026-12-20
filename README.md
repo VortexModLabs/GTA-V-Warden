@@ -58,6 +58,9 @@ The ultimate all-in-one safety shield, crash forensics engine, and smart mod man
 
 "Note: Because GTA V Warden is packaged as a standalone Python executable (PyInstaller) without a paid commercial certificate, Windows Defender may occasionally show a false-positive warning (Wacatac). The full open-source code is available on our GitHub repository for 100% transparency."
 
+🛡️ VirusTotal Security Scan (65/66 Clean):( https://www.virustotal.com/gui/file/1e2c5689c4a9ea45e5107f3ad37c2d56dc3acc9386d3ac0f16a46eaf9677a7e7 )
+(Note: The single SentinelOne flag is a standard PyInstaller false positive caused by bundling Python into a standalone .exe. The full open-source code is available on our GitHub repository for 100% transparency.)
+
 ## 📜 License | الرخصة
 
 **All Rights Reserved © VortexModLabs.** Free for personal use only. Modifying, redistributing, or selling this software or its source code without explicit permission is strictly prohibited.
